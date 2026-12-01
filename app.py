@@ -1,338 +1,415 @@
+import runpy
 from pathlib import Path
 
-import pandas as pd
 import streamlit as st
-
-st.set_page_config(
-    page_title="Childhood Cancer Incidence",
-    layout="wide"
-)
-
-st.title("Childhood Cancer Incidence Across Age Groups")
-st.subheader("Neuroblastoma and ganglioneuroblastoma")
-
-st.write(
-    "Explore how reported incidence rates differ across age groups "
-    "and registry populations. This app is intended for students "
-    "and others interested in understanding childhood cancer data."
-)
-
-data_path = Path(__file__).resolve().parent / "neuroblastoma_clean.csv"
-df = pd.read_csv(data_path)
-
-st.caption(
-    "Source: IARC, International Incidence of Childhood Cancer, "
-    "Volume III, Table 8.12. Age-specific rates are per million."
-)
-
-st.info(
-    "These are historical registry data. Reporting periods differ, "
-    "some populations overlap, and unavailable rates are not zeros."
-)
-
-st.subheader("Explore a registry entry")
-
-selected_entry = st.selectbox(
-    "Choose a registry population and reporting period",
-    options=df["registry_period"].tolist(),
-    index=df["registry_period"].tolist().index("USA (1998-2012)")
-)
-
-selected_row = df.loc[df["registry_period"] == selected_entry]
-# READABLE_REGISTRY_TABLE
-registry_table = pd.DataFrame({
-    "Age group (years)": ["0–4", "5–9", "10–14", "15–19"],
-    "Incidence rate per million": selected_row[
-        ["rate_0_4", "rate_5_9", "rate_10_14", "rate_15_19"]
-    ].iloc[0].to_numpy(dtype=float)
-})
-
-st.dataframe(
-    registry_table.style.format(
-        {"Incidence rate per million": "{:.1f}"},
-        na_rep="Unavailable"
-    ),
-    hide_index=True
-)
-
-
-# AGE_GROUP_CHART
+import pandas as pd
+import numpy as np
 import matplotlib.pyplot as plt
 
-age_columns = ["rate_0_4", "rate_5_9", "rate_10_14", "rate_15_19"]
-age_labels = ["0–4", "5–9", "10–14", "15–19"]
-
-rates = selected_row[age_columns].iloc[0].to_numpy(dtype=float)
-
-st.subheader("How does incidence differ across age groups?")
-st.write(selected_entry)
-
-fig, ax = plt.subplots(figsize=(8, 4))
-bars = ax.bar(age_labels, rates, color="#3274A1")
-
-ax.set_xlabel("Age group (years)")
-ax.set_ylabel("Age-specific incidence rate per million")
-ax.set_ylim(0, max(rates[~pd.isna(rates)]) * 1.2)
-
-for bar, rate in zip(bars, rates):
-    if pd.notna(rate):
-        ax.annotate(
-            f"{rate:.1f}",
-            (bar.get_x() + bar.get_width() / 2, rate),
-            ha="center", va="bottom",
-            xytext=(0, 4), textcoords="offset points"
-        )
-    else:
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            0.03,
-            "Unavailable",
-            transform=ax.get_xaxis_transform(),
-            ha="center", fontsize=9
-        )
-
-fig.tight_layout()
-st.pyplot(fig)
-plt.close(fig)
-
-st.caption(
-    "Compare the bar heights within this registry entry. "
-    "Unavailable rates are left blank and labelled; they are not zeros. "
-    "This chart compares age groups, not changes over time."
+from analysis_utils import (
+    AGE_COLUMNS,
+    AGE_LABELS,
+    load_data,
+    get_complete_data,
+    prepare_features,
+    run_pca,
+    evaluate_clusters,
+    run_clustering,
+    get_cluster_profiles,
+    get_failure_cases,
+    compare_clusters,
+    run_kuwait_sensitivity
 )
 
 
-# REGISTRY_COMPARISON
-st.subheader("Compare registry age patterns")
+# Page configuration
 
-comparison_entries = st.multiselect(
-    "Choose up to three registry entries",
-    options=df["registry_period"].tolist(),
-    default=["USA (1998-2012)", "KUWAIT (1994-2012)"],
-    max_selections=3
+st.set_page_config(
+    page_title="Neuroblastoma Incidence Explorer",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-if comparison_entries:
-    comparison_data = (
-        df.set_index("registry_period")
-        .loc[comparison_entries, age_columns]
-        .T
-    )
-    comparison_data.index = age_labels
 
-    fig, ax = plt.subplots(figsize=(10, 5))
+# Load and cache the dataset
 
-    comparison_data.plot.bar(
-        ax=ax,
-        rot=0,
-        color=["#3274A1", "#D87928", "#3A8067"]
-    )
-
-    for container, entry in zip(ax.containers, comparison_entries):
-        entry_rates = comparison_data[entry].to_numpy(dtype=float)
-
-        labels = [
-            f"{rate:.1f}" if pd.notna(rate) else "N/A"
-            for rate in entry_rates
-        ]
-        ax.bar_label(container, labels=labels, padding=3, fontsize=9)
-
-    maximum = comparison_data.max().max()
-    ax.set_ylim(0, maximum * 1.2)
-    ax.set_xlabel("Age group (years)")
-    ax.set_ylabel("Age-specific incidence rate per million")
-    ax.legend(title="Registry and reporting period", fontsize=8)
-
-    fig.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
-
-    st.dataframe(comparison_data.style.format("{:.1f}", na_rep="Unavailable"))
-
-    st.caption(
-        "N/A indicates an unavailable rate. Reporting periods and "
-        "population coverage differ, and selected entries may overlap. "
-        "Differences do not establish their causes."
-    )
-else:
-    st.info("Select at least one registry entry to show the comparison.")
+@st.cache_data
+def cached_data():
+    return load_data()
 
 
-# OVERALL_DISTRIBUTION
-import numpy as np
+@st.cache_data
+def cached_sensitivity(data):
+    return run_kuwait_sensitivity(data)
 
-st.subheader("Is the youngest-group pattern consistent?")
 
-complete_rates = df.dropna(subset=age_columns)[age_columns]
+df = cached_data()
+complete = get_complete_data(df)
 
 youngest_highest = (
-    complete_rates["rate_0_4"]
-    > complete_rates[age_columns[1:]].max(axis=1)
+    complete["rate_0_4"]
+    > complete[AGE_COLUMNS[1:]].max(axis=1)
 )
 
-st.write(
-    f"Ages 0–4 have the highest reported rate in "
-    f"{int(youngest_highest.sum())} of {len(complete_rates)} "
-    f"complete registry entries "
-    f"({youngest_highest.mean() * 100:.1f}%)."
+missing_count = len(df) - len(complete)
+
+
+# Sidebar navigation
+
+st.sidebar.title("Incidence Explorer")
+
+st.sidebar.caption(
+    "Neuroblastoma and ganglioneuroblastoma"
 )
 
-fig, ax = plt.subplots(figsize=(9, 5))
-
-ax.boxplot(
-    [complete_rates[column].to_numpy() for column in age_columns],
-    tick_labels=age_labels,
-    showfliers=False
+page = st.sidebar.radio(
+    "Navigation",
+    [
+        "Overview",
+        "Explore Incidence",
+        "Discover Patterns",
+        "Evaluate Results",
+        "Data & Methods"
+    ]
 )
 
-rng = np.random.default_rng(42)
+st.sidebar.divider()
 
-for position, column in enumerate(age_columns, start=1):
-    values = complete_rates[column].to_numpy()
-    offsets = rng.uniform(-0.12, 0.12, len(values))
+st.sidebar.markdown(
+    """
+    **CMSE 830 Final Project**
 
-    ax.scatter(
-        position + offsets,
-        values,
-        alpha=0.45,
-        s=20,
-        color="#3274A1"
+    Manas Kohli
+
+    Michigan State University
+
+    Fall 2026
+    """
+)
+
+st.sidebar.divider()
+
+st.sidebar.caption(
+    "Historical registry data for educational "
+    "and exploratory analysis."
+)
+
+st.sidebar.markdown(
+    "[Original data source](https://iicc.iarc.fr/)"
+)
+
+
+# Overview page
+
+if page == "Overview":
+
+    st.title("Neuroblastoma Incidence Explorer")
+
+    st.subheader(
+        "Discovering Age-Specific Patterns "
+        "Across Cancer Registries"
     )
-
-ax.set_xlabel("Age group (years)")
-ax.set_ylabel("Age-specific incidence rate per million")
-ax.set_ylim(bottom=0)
-
-fig.tight_layout()
-st.pyplot(fig)
-plt.close(fig)
-
-st.caption(
-    "Each point represents one registry entry. Boxes show the middle "
-    "50% of values; the line inside each box marks the median. "
-    "Horizontal offsets separate points and have no analytical meaning. "
-    "All observations are shown, including those beyond the whiskers."
-)
-
-median_table = pd.DataFrame({
-    "Age group": age_labels,
-    "Median rate per million": complete_rates.median().to_numpy()
-})
-
-st.dataframe(
-    median_table.style.format({"Median rate per million": "{:.2f}"}),
-    hide_index=True
-)
-
-st.write(
-    "The youngest age group has the highest median and the widest "
-    "spread in absolute rates. The three exceptions to its having "
-    "the highest rate are Kuwait overall and its two population "
-    "subgroups, where ages 15–19 have the highest reported rate."
-)
-
-st.caption(
-    "These are unweighted summaries of overlapping registry entries "
-    "with different reporting periods, not worldwide incidence estimates. "
-    "The 23 entries without adolescent rates are excluded here."
-)
-
-
-# MISSING_DATA_CHECK
-st.subheader("What about entries without adolescent rates?")
-
-younger_columns = ["rate_0_4", "rate_5_9", "rate_10_14"]
-younger_complete = df.dropna(subset=younger_columns)
-
-highest_under_15 = (
-    younger_complete["rate_0_4"]
-    > younger_complete[younger_columns[1:]].max(axis=1)
-)
-
-missing_adolescent = younger_complete["rate_15_19"].isna()
-
-st.write(
-    f"Ages 0–4 have higher reported rates than both ages 5–9 "
-    f"and 10–14 in {int(highest_under_15.sum())} of "
-    f"{len(younger_complete)} entries. This includes all "
-    f"{int(missing_adolescent.sum())} entries without adolescent rates."
-)
-
-st.caption(
-    "This supports the pattern among children under 15. "
-    "It cannot establish which of all four age groups has the "
-    "highest rate where adolescent data are unavailable."
-)
-
-
-# DATA_QUALITY_PANEL
-with st.expander("Data quality and preparation"):
-    st.write(
-        "Each row represents a registry population over a reporting "
-        "period, not an individual patient. The dataset combines "
-        "neuroblastoma and ganglioneuroblastoma into category IVa."
-    )
-
-    quality_table = pd.DataFrame({
-        "Age group": age_labels,
-        "Available rates": df[age_columns].notna().sum().to_numpy(),
-        "Unavailable rates": df[age_columns].isna().sum().to_numpy()
-    })
-
-    st.dataframe(quality_table, hide_index=True)
 
     st.write(
-        f"Exact duplicate rows: {int(df.duplicated().sum())}. "
-        f"Repeated registry-period labels: "
-        f"{int(df['registry_period'].duplicated().sum())}."
+        "This application explores how reported "
+        "neuroblastoma incidence rates differ across "
+        "age groups and registry populations. It also "
+        "examines how data preparation and unusual "
+        "registry entries influence clustering results."
     )
+
+    st.info(
+        "This application is intended for students, "
+        "researchers, and others interested in "
+        "exploratory childhood cancer data analysis. "
+        "It is not a clinical prediction tool."
+    )
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric(
+        "Registry entries",
+        len(df)
+    )
+
+    col2.metric(
+        "Complete entries",
+        len(complete)
+    )
+
+    col3.metric(
+        "Missing adolescent rates",
+        missing_count
+    )
+
+    col4.metric(
+        "Youngest group highest",
+        f"{youngest_highest.mean() * 100:.1f}%"
+    )
+
+    st.caption(
+        "The youngest-group percentage is calculated "
+        "using entries with all four age-specific rates."
+    )
+
+    st.divider()
+
+    st.header("Research Questions")
 
     st.markdown(
         """
-- Missing rates remain unavailable; they are not replaced or imputed.
-- Reported zeros are retained.
-- Unusual values are not removed simply because they are high.
-- Rates already share the same units, so scaling is unnecessary.
-- Overlapping populations remain labelled and are not pooled.
-- Selected values were checked against the published table;
-  a full cell-by-cell verification has not been completed.
+        1. How do neuroblastoma incidence rates differ
+           across age groups?
+
+        2. Can PCA and clustering identify meaningful
+           patterns across registry populations?
+
+        3. How does the choice between absolute incidence
+           and relative age profiles affect the results?
+
+        4. How sensitive are the findings to missing data,
+           unusual entries, and analytical decisions?
         """
     )
 
+    st.divider()
 
-# LIMITATIONS_AND_SOURCE
-st.subheader("Limitations")
+    st.header("Age-Specific Incidence Patterns")
 
-st.markdown(
-    """
-- **Overlapping populations:** Entries can include overall populations
-  and their subgroups. They are not independent countries.
-- **Different coverage and periods:** Geographic coverage and reporting
-  periods vary. These data do not establish current rates or time trends.
-- **Missing adolescent rates:** Four-group comparisons exclude entries
-  without rates for ages 15–19.
-- **Unweighted summaries:** Registry entries contribute equally to the
-  medians. These are not population-weighted global estimates.
-- **Descriptive findings:** The analysis does not explain causes,
-  estimate individual risk, or establish statistical significance.
-    """
-)
+    left, right = st.columns([2, 1])
 
-st.subheader("Data source")
+    with left:
 
-st.markdown(
-    """
-International Agency for Research on Cancer,
-*International Incidence of Childhood Cancer, Volume III*,
-Table 8.12: Neuroblastoma and ganglioneuroblastoma (IVa),
-printed pages 514–515.
+        fig, ax = plt.subplots(figsize=(8, 4))
 
-[Visit the official IICC website](https://iicc.iarc.fr/)
-    """
-)
+        median_rates = complete[AGE_COLUMNS].median()
 
-st.caption(
-    "The app uses a cleaned transcription of the published table. "
-    "Selected values were checked against the source; full "
-    "cell-by-cell verification has not been completed."
-)
+        bars = ax.bar(
+            AGE_LABELS,
+            median_rates,
+            color=[
+                "#3274A1",
+                "#6095BD",
+                "#91B5CF",
+                "#BDD3E3"
+            ]
+        )
+
+        ax.bar_label(
+            bars,
+            fmt="%.2f",
+            padding=4
+        )
+
+        ax.set_ylabel(
+            "Median incidence rate per million"
+        )
+
+        ax.set_xlabel("Age group")
+
+        ax.set_ylim(
+            0,
+            median_rates.max() * 1.2
+        )
+
+        ax.spines[["top", "right"]].set_visible(False)
+
+        fig.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+    with right:
+
+        st.subheader("Main Finding")
+
+        st.write(
+            f"The 0–4 age group has the strictly "
+            f"highest incidence rate in "
+            f"{int(youngest_highest.sum())} of "
+            f"{len(complete)} complete registry entries."
+        )
+
+        st.write(
+            "The youngest age group has a substantially "
+            "higher median incidence rate than the "
+            "older age groups."
+        )
+
+    st.caption(
+        "These are unweighted registry-level medians, "
+        "not global population incidence estimates."
+    )
+
+    st.divider()
+
+    st.header("Why Validation Matters")
+
+    sensitivity = cached_sensitivity(complete)
+
+    sensitivity_plot = sensitivity.pivot(
+        index="Scenario",
+        columns="Representation",
+        values="Silhouette at k=2"
+    )
+
+    sensitivity_plot = sensitivity_plot.reindex([
+        "All complete entries",
+        "Kuwait overall only",
+        "Without Kuwait"
+    ])
+
+    left, right = st.columns([2, 1])
+
+    with left:
+
+        fig, ax = plt.subplots(figsize=(9, 4.5))
+
+        sensitivity_plot.plot.bar(
+            ax=ax,
+            color=["#3274A1", "#D87928"],
+            rot=0,
+            width=0.7
+        )
+
+        for container in ax.containers:
+
+            ax.bar_label(
+                container,
+                fmt="%.3f",
+                padding=3,
+                fontsize=9
+            )
+
+        ax.set_ylabel("Silhouette score")
+        ax.set_xlabel("")
+        ax.set_ylim(0, 1)
+
+        ax.legend(title="Representation")
+
+        ax.spines[["top", "right"]].set_visible(False)
+
+        fig.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+    with right:
+
+        st.subheader("Key Discovery")
+
+        st.write(
+            "The absolute incidence clustering score "
+            "decreases substantially after removing "
+            "the Kuwait entries."
+        )
+
+        st.write(
+            "Relative profiles show a smaller decrease "
+            "in silhouette score."
+        )
+
+        st.warning(
+            "A high clustering score alone does not "
+            "guarantee meaningful groups."
+        )
+
+    st.caption(
+        "All scores in this comparison use two clusters. "
+        "Models are refitted separately for each scenario."
+    )
+
+    st.divider()
+
+    st.header("Explore the Application")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        st.markdown("### Explore Incidence")
+
+        st.write(
+            "Compare individual registry populations "
+            "and examine age-specific incidence rates."
+        )
+
+        st.markdown("### Discover Patterns")
+
+        st.write(
+            "Explore PCA, clustering, and differences "
+            "between incidence representations."
+        )
+
+    with col2:
+
+        st.markdown("### Evaluate Results")
+
+        st.write(
+            "Investigate clustering quality, sensitivity, "
+            "stability, and unusual registry entries."
+        )
+
+        st.markdown("### Data & Methods")
+
+        st.write(
+            "Review the dataset, analytical methods, "
+            "missing values, and study limitations."
+        )
+
+    st.divider()
+
+    st.caption(
+        "Source: International Agency for Research "
+        "on Cancer, International Incidence of "
+        "Childhood Cancer, Volume III, Table 8.12."
+    )
+
+
+# Original registry exploration page
+
+elif page == "Explore Incidence":
+
+    runpy.run_path(
+        str(
+            Path(__file__).resolve().parent
+            / "incidence_explorer.py"
+        )
+    )
+
+
+# Discover patterns page
+
+elif page == "Discover Patterns":
+
+    st.title("Discover Patterns")
+
+    st.info(
+        "Interactive PCA and clustering tools "
+        "will be added in the next development step."
+    )
+
+
+# Evaluation page
+
+elif page == "Evaluate Results":
+
+    st.title("Evaluate Results")
+
+    st.info(
+        "Clustering validation and sensitivity tools "
+        "will be added in the next development step."
+    )
+
+
+# Data and methods page
+
+elif page == "Data & Methods":
+
+    st.title("Data & Methods")
+
+    st.info(
+        "Detailed methodology and data quality tools "
+        "will be added in the next development step."
+    )
