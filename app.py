@@ -385,11 +385,451 @@ elif page == "Discover Patterns":
 
     st.title("Discover Patterns")
 
-    st.info(
-        "Interactive PCA and clustering tools "
-        "will be added in the next development step."
+    st.write(
+        "Explore how different ways of representing "
+        "incidence rates affect PCA and clustering results."
     )
 
+    st.caption(
+        "This analysis uses registry entries with "
+        "available rates for all four age groups."
+    )
+
+    representation = st.selectbox(
+        "Choose an incidence representation",
+        [
+            "Absolute",
+            "Relative",
+            "Original absolute",
+            "Standardized relative"
+        ],
+        format_func=lambda x: {
+            "Absolute": "Standardized absolute incidence",
+            "Relative": "Relative age profiles",
+            "Original absolute": "Unscaled absolute incidence",
+            "Standardized relative": "Standardized relative profiles"
+        }[x]
+    )
+
+    descriptions = {
+        "Absolute": (
+            "Standardizes each age-specific incidence variable "
+            "to give the variables comparable scales."
+        ),
+        "Relative": (
+            "Divides each age-specific rate by the sum of "
+            "the four rates within the same registry entry."
+        ),
+        "Original absolute": (
+            "Uses the original incidence rates per million "
+            "without standardization."
+        ),
+        "Standardized relative": (
+            "Standardizes the relative age profiles "
+            "before PCA and clustering."
+        )
+    }
+
+    st.info(descriptions[representation])
+
+    X = prepare_features(
+        complete,
+        representation
+    )
+
+    pca_model, components = run_pca(X)
+
+    evaluation = evaluate_clusters(X)
+
+    best = evaluation.loc[
+        evaluation["Silhouette Score"].idxmax()
+    ]
+
+    best_k = int(best["Number of Clusters"])
+
+    st.divider()
+
+    # PCA analysis
+
+    st.header("1. Principal Component Analysis")
+
+    explained_variance = (
+        pca_model.explained_variance_ratio_ * 100
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "PC1 explained variance",
+        f"{explained_variance[0]:.2f}%"
+    )
+
+    col2.metric(
+        "PC2 explained variance",
+        f"{explained_variance[1]:.2f}%"
+    )
+
+    col3.metric(
+        "Combined explained variance",
+        f"{explained_variance[:2].sum():.2f}%"
+    )
+
+    left, right = st.columns(2)
+
+    with left:
+
+        st.subheader("Explained Variance")
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+
+        component_names = [
+            f"PC{i + 1}"
+            for i in range(len(explained_variance))
+        ]
+
+        bars = ax.bar(
+            component_names,
+            explained_variance,
+            color="#3274A1"
+        )
+
+        ax.bar_label(
+            bars,
+            fmt="%.1f%%",
+            padding=3
+        )
+
+        ax.set_ylabel("Explained variance (%)")
+        ax.set_ylim(0, 100)
+
+        fig.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+    with right:
+
+        st.subheader("PCA Component Coefficients")
+
+        loadings = pd.DataFrame(
+            pca_model.components_[:2].T,
+            index=AGE_LABELS,
+            columns=["PC1", "PC2"]
+        )
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+
+        loadings.plot.bar(
+            ax=ax,
+            rot=0,
+            color=["#3274A1", "#D87928"]
+        )
+
+        ax.axhline(
+            0,
+            color="black",
+            linewidth=0.8
+        )
+
+        ax.set_ylabel("Component coefficient")
+
+        fig.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+    st.caption(
+        "PCA summarizes variation in the selected "
+        "representation. The component coefficients "
+        "show how each age group contributes to "
+        "the principal components."
+    )
+
+    st.divider()
+
+    # Cluster selection
+
+    st.header("2. Choosing the Number of Clusters")
+
+    fig, ax = plt.subplots(figsize=(9, 4))
+
+    ax.plot(
+        evaluation["Number of Clusters"],
+        evaluation["Silhouette Score"],
+        marker="o",
+        linewidth=2,
+        color="#3274A1"
+    )
+
+    ax.scatter(
+        best_k,
+        best["Silhouette Score"],
+        color="#D87928",
+        s=100,
+        label="Highest silhouette score",
+        zorder=3
+    )
+
+    ax.set_xlabel("Number of clusters (k)")
+    ax.set_ylabel("Silhouette score")
+
+    ax.set_xticks(
+        evaluation["Number of Clusters"]
+    )
+
+    ax.grid(alpha=0.2)
+    ax.legend()
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.write(
+        f"The highest silhouette score among the "
+        f"tested values occurs at k = {best_k}."
+    )
+
+    k = st.select_slider(
+        "Select the number of clusters",
+        options=evaluation[
+            "Number of Clusters"
+        ].tolist(),
+        value=best_k,
+        key=f"cluster_selection_{representation}"
+    )
+
+    model, labels = run_clustering(X, k)
+
+    selected_result = evaluation.loc[
+        evaluation["Number of Clusters"] == k
+    ].iloc[0]
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Silhouette score",
+        f"{selected_result['Silhouette Score']:.4f}"
+    )
+
+    col2.metric(
+        "Smallest cluster",
+        int(selected_result["Smallest Cluster"])
+    )
+
+    col3.metric(
+        "Largest cluster",
+        int(selected_result["Largest Cluster"])
+    )
+
+    with st.expander("View all clustering scores"):
+
+        st.dataframe(
+            evaluation.round(4),
+            hide_index=True
+        )
+
+    st.divider()
+
+    # Cluster visualization
+
+    st.header("3. Visualizing the Clusters")
+
+    results = complete.copy()
+
+    results["PC1"] = components[:, 0]
+    results["PC2"] = components[:, 1]
+    results["Cluster"] = labels
+
+    selected_registry = st.selectbox(
+        "Highlight a registry population",
+        options=results["registry_period"].tolist(),
+        index=None,
+        placeholder="Choose a registry (optional)"
+    )
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+
+    for cluster in sorted(np.unique(labels)):
+
+        subset = results.loc[
+            results["Cluster"] == cluster
+        ]
+
+        ax.scatter(
+            subset["PC1"],
+            subset["PC2"],
+            label=f"Cluster {cluster} (n={len(subset)})",
+            alpha=0.75,
+            s=55
+        )
+
+    if selected_registry is not None:
+
+        highlighted = results.loc[
+            results["registry_period"] == selected_registry
+        ].iloc[0]
+
+        ax.scatter(
+            highlighted["PC1"],
+            highlighted["PC2"],
+            facecolors="none",
+            edgecolors="black",
+            linewidths=2,
+            s=250,
+            zorder=5
+        )
+
+        ax.annotate(
+            highlighted["registry"],
+            (
+                highlighted["PC1"],
+                highlighted["PC2"]
+            ),
+            xytext=(8, 10),
+            textcoords="offset points",
+            fontsize=9
+        )
+
+    ax.set_xlabel(
+        f"PC1 ({explained_variance[0]:.1f}%)"
+    )
+
+    ax.set_ylabel(
+        f"PC2 ({explained_variance[1]:.1f}%)"
+    )
+
+    ax.legend()
+    ax.grid(alpha=0.15)
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.caption(
+        "Clustering is performed using all four "
+        "prepared features, not just the two "
+        "principal components displayed here."
+    )
+
+    st.divider()
+
+    # Cluster profiles
+
+    st.header("4. Understanding Cluster Profiles")
+
+    profiles = get_cluster_profiles(
+        complete,
+        labels,
+        representation
+    )
+
+    profiles.columns = AGE_LABELS
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    for cluster, row in profiles.iterrows():
+
+        ax.plot(
+            AGE_LABELS,
+            row.to_numpy(),
+            marker="o",
+            linewidth=2,
+            label=f"Cluster {cluster}"
+        )
+
+    if representation in [
+        "Relative",
+        "Standardized relative"
+    ]:
+
+        ax.set_ylabel(
+            "Mean relative rate share (%)"
+        )
+
+        st.caption(
+            "Relative rate shares are percentages of "
+            "summed age-specific rates, not percentages "
+            "of actual cancer cases."
+        )
+
+    else:
+
+        ax.set_ylabel(
+            "Mean incidence rate per million"
+        )
+
+    ax.set_xlabel("Age group")
+    ax.legend()
+    ax.grid(alpha=0.2)
+    ax.set_ylim(bottom=0)
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.dataframe(
+        profiles.round(2)
+    )
+
+    st.divider()
+
+    # Registry-level results
+
+    st.header("5. Explore Cluster Membership")
+
+    cluster_options = [
+        "All clusters"
+    ] + sorted(np.unique(labels).tolist())
+
+    selected_cluster = st.selectbox(
+        "Filter registry entries by cluster",
+        options=cluster_options
+    )
+
+    display_results = get_failure_cases(
+        X,
+        labels,
+        complete
+    )
+
+    if selected_cluster != "All clusters":
+
+        display_results = display_results.loc[
+            display_results["Cluster"]
+            == selected_cluster
+        ]
+
+    display_columns = [
+        "registry_period",
+        "cases_0_19",
+        "Cluster",
+        "Silhouette Score"
+    ] + AGE_COLUMNS
+
+    display_results = display_results[
+        display_columns
+    ]
+
+    st.dataframe(
+        display_results.round(4),
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download cluster results as CSV",
+        data=display_results.to_csv(index=False),
+        file_name="neuroblastoma_cluster_results.csv",
+        mime="text/csv"
+    )
+
+    st.warning(
+        "These clusters are exploratory statistical "
+        "groupings. They do not represent confirmed "
+        "clinical categories or individual cancer risk."
+    )
 
 # Evaluation page
 
