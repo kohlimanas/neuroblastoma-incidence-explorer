@@ -349,7 +349,7 @@ def test_subsample_stability(
 
         model = KMeans(
             n_clusters=k,
-            random_state=RANDOM_STATE,
+            random_state=repetition,
             n_init=20
         )
 
