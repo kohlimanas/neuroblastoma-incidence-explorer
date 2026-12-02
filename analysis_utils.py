@@ -264,3 +264,198 @@ def run_kuwait_sensitivity(df):
             })
 
     return pd.DataFrame(results)
+
+
+# Test stability across different random seeds
+
+def test_seed_stability(X, k, original_labels):
+
+    results = []
+
+    for seed in range(30):
+
+        model = KMeans(
+            n_clusters=k,
+            random_state=seed,
+            n_init=20
+        )
+
+        labels = model.fit_predict(X)
+
+        results.append({
+            "Seed": seed,
+            "Adjusted Rand Index": adjusted_rand_score(
+                original_labels,
+                labels
+            ),
+            "Silhouette Score": silhouette_score(
+                X,
+                labels
+            )
+        })
+
+    return pd.DataFrame(results)
+
+
+# Test stability using 80% subsamples
+
+def test_subsample_stability(
+    df,
+    representation,
+    k,
+    original_labels,
+    repetitions=100
+):
+
+    if representation not in ["Absolute", "Relative"]:
+        raise ValueError(
+            "Subsampling supports Absolute and Relative."
+        )
+
+    rng = np.random.default_rng(RANDOM_STATE)
+
+    rates = df[AGE_COLUMNS].to_numpy(dtype=float)
+
+    sample_size = int(len(rates) * 0.8)
+
+    results = []
+
+    for repetition in range(repetitions):
+
+        indices = rng.choice(
+            len(rates),
+            size=sample_size,
+            replace=False
+        )
+
+        if representation == "Absolute":
+
+            scaler = StandardScaler()
+
+            X_sample = scaler.fit_transform(
+                rates[indices]
+            )
+
+            X_all = scaler.transform(rates)
+
+        else:
+
+            X_all = prepare_features(
+                df,
+                "Relative"
+            )
+
+            X_sample = X_all[indices]
+
+        model = KMeans(
+            n_clusters=k,
+            random_state=RANDOM_STATE,
+            n_init=20
+        )
+
+        model.fit(X_sample)
+
+        predicted_labels = model.predict(X_all)
+
+        results.append({
+            "Repetition": repetition + 1,
+            "Adjusted Rand Index": adjusted_rand_score(
+                original_labels,
+                predicted_labels
+            )
+        })
+
+    return pd.DataFrame(results)
+
+
+# Evaluate missing adolescent rates
+
+def run_missingness_sensitivity(df):
+
+    age_columns = AGE_COLUMNS[:3]
+
+    datasets = {
+        "Complete entries": get_complete_data(df),
+        "All entries": get_complete_data(
+            df,
+            age_columns
+        )
+    }
+
+    results = []
+    memberships = {}
+
+    for scenario, dataset in datasets.items():
+
+        for representation in ["Absolute", "Relative"]:
+
+            X = prepare_features(
+                dataset,
+                representation,
+                age_columns
+            )
+
+            evaluation = evaluate_clusters(X)
+
+            best = evaluation.loc[
+                evaluation["Silhouette Score"].idxmax()
+            ]
+
+            best_k = int(best["Number of Clusters"])
+
+            _, labels = run_clustering(X, best_k)
+
+            memberships[(scenario, representation)] = (
+                pd.Series(
+                    labels,
+                    index=dataset["registry"].values
+                )
+            )
+
+            results.append({
+                "Scenario": scenario,
+                "Representation": representation,
+                "Number of Entries": len(dataset),
+                "Best k": best_k,
+                "Best Silhouette": best["Silhouette Score"],
+                "Silhouette at k=2": evaluation.loc[
+                    evaluation["Number of Clusters"] == 2,
+                    "Silhouette Score"
+                ].iloc[0],
+                "Smallest Cluster": int(
+                    best["Smallest Cluster"]
+                ),
+                "Largest Cluster": int(
+                    best["Largest Cluster"]
+                )
+            })
+
+    agreement = []
+
+    for representation in ["Absolute", "Relative"]:
+
+        complete_labels = memberships[
+            ("Complete entries", representation)
+        ]
+
+        all_labels = memberships[
+            ("All entries", representation)
+        ]
+
+        matched_labels = all_labels.loc[
+            complete_labels.index
+        ]
+
+        agreement.append({
+            "Representation": representation,
+            "Common Entries": len(complete_labels),
+            "Adjusted Rand Index": adjusted_rand_score(
+                complete_labels,
+                matched_labels
+            )
+        })
+
+    return (
+        pd.DataFrame(results),
+        pd.DataFrame(agreement)
+    )
