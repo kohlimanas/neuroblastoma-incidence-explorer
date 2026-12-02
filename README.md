@@ -1,98 +1,348 @@
-# Childhood Cancer Incidence Across Age Groups
+# Neuroblastoma Incidence Explorer
 
-CMSE 830 midterm project by Manas Kohli.
+## Discovering Age-Specific Patterns Across Cancer Registries
 
-## Purpose and audience
+**Author:** Manas Kohli  
+**Course:** CMSE 830 – Data Science for STEM  
+**Institution:** Michigan State University  
+**Semester:** Fall 2026  
 
-This app helps students and others interested in childhood cancer
-explore reported neuroblastoma and ganglioneuroblastoma incidence.
+---
 
-Main question: How do rates differ across age groups, and how
-consistently does the youngest group have the highest rate?
+## Project Overview
 
-## Data source
+This project explores age-specific incidence patterns of neuroblastoma and ganglioneuroblastoma across cancer registry populations.
 
-International Agency for Research on Cancer.
-International Incidence of Childhood Cancer, Volume III.
-Table 8.12, printed pages 514–515.
+The application combines exploratory data analysis, Principal Component Analysis (PCA), K-means clustering, and sensitivity analysis to investigate how different analytical decisions influence the results.
 
-Official website: https://iicc.iarc.fr/
+The intended audience includes students, researchers, and individuals interested in childhood cancer epidemiology and exploratory data science.
 
-neuroblastoma_clean.csv contains 121 registry entries and 16 columns.
-Each entry represents a registry population over a reporting period,
-not an individual patient. Rates are age-specific rates per million.
+This application is not a clinical prediction or diagnostic tool.
 
-Selected values were checked against the source table.
-Full cell-by-cell verification has not been completed.
+## Research Questions
 
-## Project files
+1. How does neuroblastoma incidence differ across age groups?
+2. Can PCA and clustering identify patterns across registry populations?
+3. How does the choice of incidence representation affect clustering?
+4. How sensitive are the results to missing data, unusual observations, scaling, and sampling?
 
-Keep these files together:
+## Data Source
 
-- app.py
-- neuroblastoma_clean.csv
-- neuroblastoma_analysis.ipynb
-- requirements.txt
-- README.md
+International Agency for Research on Cancer (IARC).
 
-## Setup and run on macOS
+International Incidence of Childhood Cancer, Volume III, Table 8.12: Neuroblastoma and ganglioneuroblastoma, printed pages 514–515.
 
-Development environment: Python 3.14.
+Source: https://iicc.iarc.fr/
 
-Open Terminal in the project folder and run:
+The dataset contains:
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m streamlit run app.py
-```
+- 121 registry entries
+- 16 variables
+- 98 complete age-specific incidence profiles
+- 23 entries with missing adolescent incidence rates
 
-If your Python command is python3, use python3 for the first command.
+The four age groups are:
 
-Open the local URL printed by Streamlit.
-Stop the server with Control+C.
+- 0–4 years
+- 5–9 years
+- 10–14 years
+- 15–19 years
 
-To open the analysis notebook:
+Incidence rates are reported per million.
 
-```bash
-python -m pip install jupyterlab
-python -m jupyter lab
-```
+Registry entries represent populations and reporting periods, not necessarily independent countries.
 
-Open neuroblastoma_analysis.ipynb from the project folder.
-The CSV must be in the notebook's working directory.
+## Extension Beyond the Midterm Project
 
-The later notebook setup cells write app files and can launch a server.
-They are not required to run the existing app.py.
+The midterm project focused on descriptive incidence patterns, registry comparisons, and age-specific visualizations.
 
-## App features
+The final project extends this work through:
 
-- Explore rates for one registry entry.
-- Compare up to three registry entries.
-- View distributions across 98 complete entries.
-- Review missing data, preparation decisions, and limitations.
+- Principal Component Analysis
+- K-means clustering
+- Comparison of four incidence representations
+- Cluster selection using silhouette scores
+- Cluster membership and profile visualization
+- Adjusted Rand Index comparisons
+- Kuwait sensitivity analysis
+- Scaling sensitivity analysis
+- Random seed stability testing
+- Repeated subsampling
+- Missingness sensitivity analysis
+- Individual silhouette and failure-case analysis
+- Interactive analytical controls and CSV downloads
 
-Unavailable rates are distinguished from reported zeros.
+The original midterm version is preserved through the midterm-v1 Git tag.
 
-## Main findings
+## Analytical Methods
 
-- Ages 0–4 have higher rates than ages 5–9 and 10–14 in all 121 entries.
-- Ages 0–4 have the highest rate across all four groups in 95 of
-  the 98 complete entries (96.9%).
-- The exceptions are Kuwait overall and its two population subgroups.
-- Median rates across the same 98 entries are 19.05, 2.95, 0.80,
-  and 0.40 per million across successive age groups.
+### Incidence Representations
+
+Four representations are investigated:
+
+1. Standardized absolute incidence
+2. Relative age profiles
+3. Unscaled absolute incidence
+4. Standardized relative profiles
+
+Relative profiles are calculated by dividing each age-specific rate by the sum of the available rates used in that analysis.
+
+These values are relative rate shares, not proportions of actual cancer cases.
+
+### Principal Component Analysis
+
+PCA summarizes variation across age-specific incidence features.
+
+The first two principal components are used for visualization.
+
+### K-means Clustering
+
+Clustering is performed on the full prepared feature space rather than only the first two principal components.
+
+The analysis evaluates:
+
+- Number of clusters from 2 to 8
+- 20 initializations per model
+- Silhouette scores
+- Cluster sizes
+- Cluster profiles
+
+The primary models use random state 42.
+
+### Evaluation and Validation
+
+The evaluation includes:
+
+- Comparison of cluster assignments using Adjusted Rand Index
+- Removal of overlapping Kuwait registry populations
+- Comparison of alternative scaling methods
+- Stability across 30 random seeds
+- Stability across 100 subsamples
+- Sampling 80% of registry entries without replacement
+- Variation of model random state across subsampling trials
+- Missingness sensitivity using three younger age groups
+- Individual silhouette scores
+- Exploratory comparison of reported case counts
+
+These are internal exploratory validation methods, not independent external validation.
+
+## Key Results
+
+### Age-Specific Incidence
+
+The youngest age group has the strictly highest incidence rate in 95 of 98 complete registry entries (96.9%).
+
+### PCA
+
+| Representation | PC1 + PC2 Explained Variance |
+|---|---:|
+| Standardized absolute incidence | 83.53% |
+| Relative age profiles | 95.51% |
+
+### Clustering
+
+| Representation | Best k | Silhouette Score |
+|---|---:|---:|
+| Unscaled absolute incidence | 3 | 0.5542 |
+| Standardized absolute incidence | 2 | 0.7262 |
+| Relative age profiles | 2 | 0.6268 |
+| Standardized relative profiles | 2 | 0.7649 |
+
+The Adjusted Rand Index between the primary absolute and relative two-cluster solutions is 0.2144.
+
+### Kuwait Sensitivity
+
+Silhouette scores at k = 2:
+
+| Scenario | Absolute | Relative |
+|---|---:|---:|
+| All complete entries | 0.7262 | 0.6268 |
+| Kuwait overall only | 0.3314 | 0.5879 |
+| Without Kuwait | 0.3301 | 0.5924 |
+
+### Stability
+
+| Metric | Absolute | Relative |
+|---|---:|---:|
+| Mean random seed ARI | 1.0000 | 1.0000 |
+| Mean subsampling ARI | 0.9184 | 0.9133 |
+| Median subsampling ARI | 1.0000 | 1.0000 |
+| Minimum subsampling ARI | -0.0198 | 0.2144 |
+
+### Missingness Sensitivity
+
+The three-age-group comparison evaluates 98 complete entries and all 121 registry entries.
+
+Agreement among the common entries:
+
+- Absolute incidence ARI: approximately 0.975
+- Relative profiles ARI: 1.000
+
+Missing adolescent incidence rates are not imputed.
+
+### Failure Cases
+
+| Metric | Absolute | Relative |
+|---|---:|---:|
+| Negative silhouette scores | 0 | 1 |
+| Silhouette scores below 0.25 | 0 | 8 |
+| Minimum silhouette score | 0.3599 | -0.0915 |
+
+The 0.25 threshold is exploratory and is not a clinical standard.
+
+## Streamlit Application
+
+The application contains five interactive pages.
+
+### 1. Overview
+
+Project background, research questions, dataset summaries, and major findings.
+
+### 2. Explore Incidence
+
+Registry-level comparisons and descriptive age-specific incidence visualizations.
+
+### 3. Discover Patterns
+
+Interactive PCA, cluster selection, registry highlighting, cluster profiles, and downloadable cluster results.
+
+### 4. Evaluate Results
+
+Sensitivity analysis, scaling comparisons, cluster agreement, stability testing, missingness analysis, and failure cases.
+
+### 5. Data & Methods
+
+Data source, missingness summaries, analytical workflow, limitations, dataset preview, and CSV downloads.
+
+## Repository Structure
+
+    neuroblastoma-incidence-explorer/
+    ├── app.py
+    ├── analysis_utils.py
+    ├── incidence_explorer.py
+    ├── neuroblastoma_clean.csv
+    ├── neuroblastoma_analysis.ipynb
+    ├── neuroblastoma_final_analysis.ipynb
+    ├── requirements.txt
+    ├── README.md
+    └── .gitignore
+
+### File Descriptions
+
+- app.py: Main final Streamlit application
+- analysis_utils.py: Reusable analytical functions
+- incidence_explorer.py: Original registry exploration tools
+- neuroblastoma_clean.csv: Cleaned incidence dataset
+- neuroblastoma_analysis.ipynb: Midterm analysis notebook
+- neuroblastoma_final_analysis.ipynb: Extended final analysis
+- requirements.txt: Application dependencies
+- README.md: Project documentation
+
+## Installation and Local Usage
+
+The project was developed using Python 3.14.6.
+
+Clone the repository:
+
+    git clone -b final-project https://github.com/kohlimanas/neuroblastoma-incidence-explorer.git
+
+Navigate to the project directory:
+
+    cd neuroblastoma-incidence-explorer
+
+Create a virtual environment:
+
+    python -m venv .venv
+
+Activate the environment on macOS or Linux:
+
+    source .venv/bin/activate
+
+Install dependencies:
+
+    python -m pip install -r requirements.txt
+
+Launch the application:
+
+    python -m streamlit run app.py
+
+Open the local URL displayed in the terminal.
+
+## Reproducing the Notebook
+
+Install JupyterLab if it is not already available:
+
+    python -m pip install jupyterlab
+
+Launch JupyterLab:
+
+    python -m jupyterlab
+
+Open neuroblastoma_final_analysis.ipynb and run the cells sequentially.
+
+The dataset must remain in the same project directory.
 
 ## Limitations
 
-Registry populations can overlap and reporting periods differ.
-Entries are not independent countries. Adolescent rates are missing
-in 23 entries. Summaries are unweighted, not global incidence estimates.
-The analysis does not establish causes, statistical significance,
-current rates, or individual risk.
+- Registry reporting periods and population coverage differ.
+- Some registry populations overlap.
+- Missing adolescent rates may introduce selection bias.
+- Small case counts may contribute to uncertainty.
+- Relative rate shares are mathematically dependent.
+- Registry summaries are unweighted.
+- Clustering results depend on preprocessing and model choices.
+- The transcribed dataset has not been independently audited cell by cell.
+- No external validation or individual-level clinical prediction is performed.
 
-## AI-use disclosure
+## Future Directions
 
-See the Sources and AI-use disclosure section of the analysis notebook
-for the tool/model, purposes, verification, and my contribution.
+- Investigate additional childhood cancer types.
+- Explore alternative clustering approaches.
+- Evaluate population-weighted summaries where appropriate.
+- Incorporate rate uncertainty when suitable data are available.
+- Investigate temporal patterns using comparable registry periods.
+
+## AI-Use Disclosure
+
+OpenAI ChatGPT was used during project development for assistance with:
+
+- Planning analytical extensions
+- Generating and refining Python code
+- Implementing PCA and clustering workflows
+- Developing sensitivity and stability analyses
+- Building Streamlit pages and interactive controls
+- Debugging and troubleshooting
+- Reviewing numerical consistency
+- Preparing technical notebook documentation
+- Preparing repository documentation and Git commands
+
+AI assistance included substantial code generation and was not limited to proofreading.
+
+The project author is responsible for reviewing the generated code, executing the analyses, verifying the results, understanding the methods, and explaining the findings.
+
+## References
+
+1. International Agency for Research on Cancer. International Incidence of Childhood Cancer, Volume III.
+   https://iicc.iarc.fr/
+
+2. Scikit-learn: Principal Component Analysis.
+   https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html
+
+3. Scikit-learn: K-means clustering.
+   https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html
+
+4. Scikit-learn: Clustering performance evaluation.
+   https://scikit-learn.org/stable/modules/clustering.html#clustering-performance-evaluation
+
+5. Streamlit Documentation.
+   https://docs.streamlit.io/
+
+6. Pandas Documentation.
+   https://pandas.pydata.org/docs/
+
+7. Matplotlib Documentation.
+   https://matplotlib.org/stable/
+
+---
+
+CMSE 830 Final Project | Michigan State University | Fall 2026
