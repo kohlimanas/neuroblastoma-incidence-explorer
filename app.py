@@ -18,7 +18,10 @@ from analysis_utils import (
     get_cluster_profiles,
     get_failure_cases,
     compare_clusters,
-    run_kuwait_sensitivity
+    run_kuwait_sensitivity,
+    test_seed_stability,
+    test_subsample_stability,
+    run_missingness_sensitivity
 )
 
 
@@ -831,15 +834,562 @@ elif page == "Discover Patterns":
         "clinical categories or individual cancer risk."
     )
 
+
+
 # Evaluation page
 
 elif page == "Evaluate Results":
 
     st.title("Evaluate Results")
 
+    st.write(
+        "Examine clustering quality, sensitivity and stability. "
+        "These are exploratory tests, not measures of clinical accuracy."
+    )
+
+    representations = ["Absolute", "Relative"]
+
+    features = {
+        r: prepare_features(complete, r)
+        for r in representations
+    }
+
+    labels_by_rep = {
+        r: run_clustering(features[r], 2)[1]
+        for r in representations
+    }
+
+    st.header("1. Kuwait Sensitivity Analysis")
+
+    st.write(
+        "The Kuwait overall population and its two subgroups "
+        "overlap. Removing them tests how strongly these unusual "
+        "entries influence the results."
+    )
+
+    sensitivity = cached_sensitivity(complete)
+
+    score_type = st.radio(
+        "Comparison method",
+        ["Silhouette at k=2", "Best Silhouette"],
+        horizontal=True
+    )
+
+    plot_data = sensitivity.pivot(
+        index="Scenario",
+        columns="Representation",
+        values=score_type
+    ).reindex([
+        "All complete entries",
+        "Kuwait overall only",
+        "Without Kuwait"
+    ])
+
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+
+    plot_data.plot.bar(
+        ax=ax,
+        rot=0,
+        color=["#3274A1", "#D87928"]
+    )
+
+    for bars in ax.containers:
+        ax.bar_label(bars, fmt="%.3f", padding=3)
+
+    ax.set(
+        ylabel="Silhouette score",
+        xlabel="",
+        ylim=(0, 1)
+    )
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.dataframe(
+        sensitivity.round(4),
+        hide_index=True
+    )
+
+    st.caption(
+        "Models are refitted for each scenario. Best silhouette "
+        "may compare different values of k; the fixed k=2 "
+        "comparison holds the cluster count constant."
+    )
+
     st.info(
-        "Clustering validation and sensitivity tools "
-        "will be added in the next development step."
+        "Relative profiles retain a higher silhouette score "
+        "after Kuwait is removed. This does not establish "
+        "that relative clustering is better in every respect."
+    )
+
+    correlation_rows = []
+
+    kuwait = complete["registry"].str.upper().str.startswith("KUWAIT")
+
+    subgroup = kuwait & (
+        complete["registry"].str.upper() != "KUWAIT"
+    )
+
+    for name, data in [
+        ("All complete entries", complete),
+        ("Kuwait overall only", complete.loc[~subgroup]),
+        ("Without Kuwait", complete.loc[~kuwait])
+    ]:
+
+        correlation_rows.append({
+            "Scenario": name,
+            "Entries": len(data),
+            "Pearson correlation (ages 10–14 and 15–19)":
+                data["rate_10_14"].corr(data["rate_15_19"])
+        })
+
+    st.subheader("Correlation Sensitivity")
+
+    st.dataframe(
+        pd.DataFrame(correlation_rows).round(4),
+        hide_index=True
+    )
+
+    st.divider()
+
+
+    # Representation agreement
+
+    st.header("2. Agreement Between Representations")
+
+    ari = compare_clusters(
+        labels_by_rep["Absolute"],
+        labels_by_rep["Relative"]
+    )
+
+    st.metric(
+        "Adjusted Rand Index (k=2)",
+        f"{ari:.4f}"
+    )
+
+    st.dataframe(
+        pd.crosstab(
+            labels_by_rep["Absolute"],
+            labels_by_rep["Relative"],
+            rownames=["Absolute cluster"],
+            colnames=["Relative cluster"],
+            margins=True
+        )
+    )
+
+    st.caption(
+        "ARI equals 1 for identical partitions and is near 0 "
+        "for chance-level agreement. Negative values are "
+        "possible. Cluster numbers are arbitrary."
+    )
+
+    st.subheader("Effect of Scaling")
+
+    scaling_rows = []
+    scaling_labels = {}
+
+    for r in [
+        "Original absolute",
+        "Absolute",
+        "Relative",
+        "Standardized relative"
+    ]:
+
+        X = prepare_features(complete, r)
+
+        scores = evaluate_clusters(X)
+
+        best = scores.loc[
+            scores["Silhouette Score"].idxmax()
+        ]
+
+        k = int(best["Number of Clusters"])
+
+        scaling_labels[r] = run_clustering(X, k)[1]
+
+        scaling_rows.append({
+            "Representation": r,
+            "Best k": k,
+            "Silhouette score": best["Silhouette Score"],
+            "Smallest cluster": int(best["Smallest Cluster"]),
+            "Largest cluster": int(best["Largest Cluster"])
+        })
+
+    st.dataframe(
+        pd.DataFrame(scaling_rows).round(4),
+        hide_index=True
+    )
+
+    st.subheader("Pairwise Cluster Agreement")
+
+    scaling_ari = pd.DataFrame({
+        a: {
+            b: compare_clusters(la, lb)
+            for b, lb in scaling_labels.items()
+        }
+        for a, la in scaling_labels.items()
+    })
+
+    st.dataframe(scaling_ari.round(4))
+
+    st.caption(
+        "Pairwise ARI compares the best tested partition "
+        "for each representation. Silhouette scores use "
+        "different feature spaces, so they are not directly "
+        "equivalent measures of real-world validity."
+    )
+
+    st.divider()
+
+
+    # Stability analysis
+
+    st.header("3. Cluster Stability")
+
+    @st.cache_data(show_spinner=False)
+    def cached_stability(data):
+
+        seeds = []
+        samples = []
+
+        for r in ["Absolute", "Relative"]:
+
+            X = prepare_features(data, r)
+
+            _, labels = run_clustering(X, 2)
+
+            seed = test_seed_stability(
+                X, 2, labels
+            )
+
+            sample = test_subsample_stability(
+                data, r, 2, labels
+            )
+
+            seeds.append(
+                seed.assign(Representation=r)
+            )
+
+            samples.append(
+                sample.assign(Representation=r)
+            )
+
+        return (
+            pd.concat(seeds, ignore_index=True),
+            pd.concat(samples, ignore_index=True)
+        )
+
+    if st.button("Run stability tests"):
+
+        st.session_state["show_stability"] = True
+
+    if st.session_state.get("show_stability", False):
+
+        with st.spinner("Running stability tests..."):
+
+            seeds, samples = cached_stability(complete)
+
+        for title, table in [
+            ("Random seed stability (30 seeds)", seeds),
+            ("Subsampling stability (100 repetitions)", samples)
+        ]:
+
+            st.subheader(title)
+
+            summary = table.groupby(
+                "Representation"
+            )["Adjusted Rand Index"].agg([
+                "mean", "median", "std", "min", "max"
+            ])
+
+            st.dataframe(summary.round(4))
+
+        fig, ax = plt.subplots(figsize=(8, 4))
+
+        ax.boxplot(
+            [
+                samples.loc[
+                    samples["Representation"] == r,
+                    "Adjusted Rand Index"
+                ].to_numpy()
+                for r in representations
+            ],
+            tick_labels=representations
+        )
+
+        ax.set_ylabel("Adjusted Rand Index")
+
+        ax.axhline(
+            1,
+            color="gray",
+            linestyle="--"
+        )
+
+        fig.tight_layout()
+
+        st.pyplot(fig)
+        plt.close(fig)
+
+        st.caption(
+            "Each subsample contains 80% of entries without "
+            "replacement. Models assign all original entries "
+            "to clusters for comparison. This is not "
+            "independent external validation."
+        )
+
+    else:
+
+        st.info(
+            "Run the tests to compare random initialization "
+            "and subsampling stability for both two-cluster models."
+        )
+
+    st.divider()
+
+
+    # Missingness sensitivity
+
+    st.header("4. Missingness Sensitivity")
+
+    st.write(
+        "Use only ages 0–4, 5–9 and 10–14 to compare "
+        "the complete entries with all registry entries, "
+        "without imputing adolescent rates."
+    )
+
+    @st.cache_data
+    def cached_missingness(data):
+
+        return run_missingness_sensitivity(data)
+
+    missingness, agreement = cached_missingness(df)
+
+    plot_data = missingness.pivot(
+        index="Scenario",
+        columns="Representation",
+        values="Silhouette at k=2"
+    ).reindex([
+        "Complete entries",
+        "All entries"
+    ])
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+
+    plot_data.plot.bar(
+        ax=ax,
+        rot=0,
+        color=["#3274A1", "#D87928"]
+    )
+
+    for bars in ax.containers:
+
+        ax.bar_label(
+            bars,
+            fmt="%.3f",
+            padding=3
+        )
+
+    ax.set(
+        ylabel="Silhouette score",
+        xlabel="",
+        ylim=(0, 1)
+    )
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.dataframe(
+        missingness.round(4),
+        hide_index=True
+    )
+
+    st.subheader("Agreement Among Common Entries")
+
+    st.dataframe(
+        agreement.round(4),
+        hide_index=True
+    )
+
+    st.caption(
+        "ARI compares the best tested models on the common "
+        "entries. This comparison addresses only the three "
+        "younger age groups, not the missing adolescent "
+        "rates themselves."
+    )
+
+    st.divider()
+
+
+    # Failure-case analysis
+
+    st.header("5. Failure Cases and Small Case Counts")
+
+    r = st.radio(
+        "Representation to investigate",
+        representations,
+        horizontal=True
+    )
+
+    failures = get_failure_cases(
+        features[r],
+        labels_by_rep[r],
+        complete
+    )
+
+    scores = failures["Silhouette Score"]
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric(
+        "Negative scores",
+        int((scores < 0).sum())
+    )
+
+    c2.metric(
+        "Scores below 0.25",
+        int((scores < 0.25).sum())
+    )
+
+    c3.metric(
+        "Lowest score",
+        f"{scores.min():.4f}"
+    )
+
+    st.subheader("Distribution of Individual Scores")
+
+    fig, ax = plt.subplots(figsize=(9, 4))
+
+    ax.hist(
+        scores,
+        bins=15,
+        color="#3274A1",
+        edgecolor="white"
+    )
+
+    ax.axvline(
+        0,
+        color="red",
+        linestyle="--",
+        label="Zero"
+    )
+
+    ax.axvline(
+        0.25,
+        color="#D87928",
+        linestyle="--",
+        label="Exploratory threshold"
+    )
+
+    ax.set(
+        xlabel="Individual silhouette score",
+        ylabel="Registry entries"
+    )
+
+    ax.legend()
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.caption(
+        "The 0.25 threshold is an exploratory choice, "
+        "not a clinical standard."
+    )
+
+    st.subheader("Weakest Cluster Assignments")
+
+    n = st.slider(
+        "Number of weakest assignments to display",
+        5, 20, 5
+    )
+
+    cols = [
+        "registry_period",
+        "cases_0_19",
+        "Cluster",
+        "Silhouette Score"
+    ] + AGE_COLUMNS
+
+    st.dataframe(
+        failures[cols].head(n).round(4),
+        hide_index=True
+    )
+
+    st.subheader("Reported Case Counts and Cluster Quality")
+
+    threshold = st.slider(
+        "Small case count threshold",
+        5, 50, 20,
+        step=5
+    )
+
+    failures["Case Count Group"] = np.where(
+        failures["cases_0_19"] < threshold,
+        f"Fewer than {threshold} cases",
+        f"{threshold} or more cases"
+    )
+
+    case_summary = failures.groupby(
+        "Case Count Group"
+    ).agg(
+        Registry_Entries=("registry", "size"),
+        Median_Cases=("cases_0_19", "median"),
+        Mean_Silhouette=("Silhouette Score", "mean")
+    )
+
+    st.dataframe(case_summary.round(4))
+
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+
+    ax.scatter(
+        failures["cases_0_19"],
+        scores,
+        alpha=0.7,
+        color="#3274A1"
+    )
+
+    ax.axvline(
+        threshold,
+        color="#D87928",
+        linestyle="--",
+        label="Selected threshold"
+    )
+
+    ax.axhline(
+        0,
+        color="gray",
+        linestyle="--"
+    )
+
+    ax.set(
+        xscale="symlog",
+        xlabel="Reported cases, ages 0–19",
+        ylabel="Individual silhouette score"
+    )
+
+    ax.legend()
+
+    fig.tight_layout()
+
+    st.pyplot(fig)
+    plt.close(fig)
+
+    st.warning(
+        "Case counts alone do not quantify uncertainty "
+        "in incidence rates. These comparisons are "
+        "descriptive and do not establish causation."
+    )
+
+    st.download_button(
+        "Download failure-case results",
+        data=failures.to_csv(index=False),
+        file_name="neuroblastoma_failure_cases.csv",
+        mime="text/csv"
     )
 
 
@@ -849,7 +1399,142 @@ elif page == "Data & Methods":
 
     st.title("Data & Methods")
 
-    st.info(
-        "Detailed methodology and data quality tools "
-        "will be added in the next development step."
+    st.header("1. Data Source")
+
+    st.write(
+        "International Agency for Research on Cancer (IARC), "
+        "International Incidence of Childhood Cancer, "
+        "Volume III, Table 8.12, Neuroblastoma and "
+        "ganglioneuroblastoma, printed pages 514–515. "
+        "The project uses a CSV transcribed from the published table."
+    )
+
+    st.markdown(
+        "[Original IARC data source](https://iicc.iarc.fr/)"
+    )
+
+    st.caption(
+        "Entries represent registry populations and reporting "
+        "periods, not necessarily distinct countries. "
+        "Rates are reported per million."
+    )
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("Registry entries", len(df))
+    c2.metric("Variables", df.shape[1])
+    c3.metric("Complete age profiles", len(complete))
+
+    st.divider()
+
+    st.header("2. Data Quality")
+
+    quality = pd.DataFrame({
+        "Missing values": df.isna().sum(),
+        "Missing (%)": df.isna().mean() * 100
+    })
+
+    st.dataframe(quality.round(2))
+
+    st.write(
+        f"Exact duplicate rows: {df.duplicated().sum()}. "
+        f"Entries excluded from four-age analysis: "
+        f"{len(df) - len(complete)}."
+    )
+
+    st.write(
+        "Missing adolescent rates are retained as missing, "
+        "not replaced with zero. The three-age sensitivity "
+        "analysis includes entries with available younger-age rates."
+    )
+
+    st.divider()
+
+    st.header("3. Analytical Workflow")
+
+    st.markdown("""
+    1. Inspect the dataset and missingness; retain complete
+       age profiles for the primary analysis.
+    2. Compare standardized absolute rates and row-normalized
+       relative profiles. Also test unscaled absolute and
+       standardized relative representations.
+    3. Apply PCA to summarize variation and visualize the
+       first two components.
+    4. Fit K-means on the full prepared feature space,
+       testing k = 2–8 with 20 initializations and random state 42.
+    5. Evaluate silhouette scores, cluster sizes, profiles,
+       agreement, random seed stability, subsampling,
+       Kuwait sensitivity, missingness sensitivity
+       and individual silhouette scores.
+    """)
+
+    st.caption(
+        "Relative profiles divide each rate by the sum of rates "
+        "in that registry entry. They are not proportions of "
+        "actual cancer cases. PCA is centered; the relative "
+        "profiles are not standardized in the primary relative analysis."
+    )
+
+    st.divider()
+
+    st.header("4. Limitations")
+
+    st.markdown("""
+    - Historical registry periods and population coverage differ.
+    - Registry entries can overlap; the Kuwait sensitivity
+      test does not remove all possible dependencies.
+    - Complete-case selection excludes entries with missing
+      adolescent rates and may introduce selection bias.
+    - Rates based on small case counts may be uncertain;
+      population denominators and rate uncertainty are not modeled.
+    - Relative profiles sum to one, so their components are dependent.
+    - Registry summaries are unweighted and are not global
+      incidence estimates.
+    - Clusters depend on preprocessing and model choices.
+      No external validation or clinical prediction is performed.
+    - The transcribed dataset has not been independently
+      audited cell by cell.
+    """)
+
+    st.divider()
+
+    st.header("5. Dataset Preview and Downloads")
+
+    selection = st.radio(
+        "Dataset",
+        ["All entries", "Complete age profiles"],
+        horizontal=True
+    )
+
+    data = df if selection == "All entries" else complete
+
+    st.dataframe(
+        data,
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download selected dataset",
+        data=data.to_csv(index=False),
+        file_name="neuroblastoma_data.csv",
+        mime="text/csv"
+    )
+
+    st.divider()
+
+    st.header("6. Technical References")
+
+    st.markdown("""
+    - [StandardScaler](https://scikit-learn.org/stable/modules/generated/sklearn.preprocessing.StandardScaler.html)
+    - [Principal component analysis](https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html)
+    - [K-means clustering](https://scikit-learn.org/stable/modules/generated/sklearn.cluster.KMeans.html)
+    - [Silhouette score](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.silhouette_score.html)
+    - [Adjusted Rand Index](https://scikit-learn.org/stable/modules/generated/sklearn.metrics.adjusted_rand_score.html)
+    - [Project repository](https://github.com/kohlimanas/neuroblastoma-incidence-explorer)
+    """)
+
+    st.warning(
+        "Educational and exploratory use only. "
+        "This application does not provide clinical "
+        "recommendations or individual cancer risk predictions."
     )
