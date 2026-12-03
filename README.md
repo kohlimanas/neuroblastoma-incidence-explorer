@@ -306,19 +306,11 @@ The dataset must remain in the same project directory.
 
 OpenAI ChatGPT was used during project development for assistance with:
 
-- Planning analytical extensions
-- Generating and refining Python code
-- Implementing PCA and clustering workflows
-- Developing sensitivity and stability analyses
-- Building Streamlit pages and interactive controls
-- Debugging and troubleshooting
-- Reviewing numerical consistency
-- Preparing technical notebook documentation
-- Preparing repository documentation and Git commands
+- Helping write, refine, and understand the Python code
+- Help building Streamlit pages and interactive controls.
+- Debugging and troubleshooting code.
 
-AI assistance included substantial code generation and was not limited to proofreading.
-
-The project author is responsible for reviewing the generated code, executing the analyses, verifying the results, understanding the methods, and explaining the findings.
+I was responsible for reviewing and understanding the generated code, executing the analyses, checking whether the results were consistent with expectations, verifying the accuracy of the outputs, interpreting the results, and explaining the findings
 
 ## References
 
