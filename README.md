@@ -7,6 +7,9 @@
 **Institution:** Michigan State University  
 **Semester:** Fall 2026  
 
+## Live Application
+
+[Launch the Neuroblastoma Incidence Explorer](https://neuroblastoma-incidence-explorer-ticdbyywhnemwmdsjy7z59.streamlit.app/)
 ---
 
 ## Project Overview
