@@ -307,7 +307,7 @@ The dataset must remain in the same project directory.
 
 ## AI-Use Disclosure
 
-OpenAI ChatGPT was used during project development for assistance with:
+OpenAI ChatGPT (GPT-6.2) was used during project development for assistance with:
 
 - Helping write, refine, and understand the Python code
 - Help building Streamlit pages and interactive controls.
