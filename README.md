@@ -313,7 +313,7 @@ OpenAI ChatGPT (GPT-6.2) was used during project development for assistance with
 - Help building Streamlit pages and interactive controls.
 - Debugging and troubleshooting code.
 
-I was responsible for reviewing and understanding the generated code, executing the analyses, checking whether the results were consistent with expectations, verifying the accuracy of the outputs, interpreting the results, and explaining the findings
+I was responsible for reviewing and understanding the generated code, executing the analyses, checking whether the results were consistent with expectations, verifying the accuracy of the outputs, interpreting the results, and explaining the findings. Grammarly was used to correct basic grammatical and spelling errors in the written report.
 
 ## References
 
